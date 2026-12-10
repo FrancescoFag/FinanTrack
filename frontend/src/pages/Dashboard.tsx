@@ -1,4 +1,5 @@
 
+import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 
 import {
@@ -24,22 +25,15 @@ import {
   Cell
 } from 'recharts'
 
-const monthlyData = [
-  { month: 'Jan', receitas: 4000, despesas: 2400 },
-  { month: 'Fev', receitas: 5000, despesas: 3200 },
-  { month: 'Mar', receitas: 4500, despesas: 2100 },
-  { month: 'Abr', receitas: 6000, despesas: 3500 },
-  { month: 'Mai', receitas: 5200, despesas: 2150 },
-  { month: 'Jun', receitas: 7000, despesas: 3000 }
-]
+import {
+  consultarSaldo,
+  listarTransacoes
+} from '../services/transacaoService'
 
-const expensesData = [
-  { name: 'Moradia', value: 900 },
-  { name: 'Alimentação', value: 600 },
-  { name: 'Transporte', value: 300 },
-  { name: 'Lazer', value: 200 },
-  { name: 'Outros', value: 150 }
-]
+import { listarCategorias } from '../services/categoriaService'
+
+import type { Transacao } from '../services/transacaoService'
+import type { Categoria } from '../services/categoriaService'
 
 const COLORS = [
   '#10B981',
@@ -93,15 +87,121 @@ function StatCard({
 }
 
 function Dashboard() {
+  const [saldo, setSaldo] = useState(0)
+  const [transacoes, setTransacoes] = useState<Transacao[]>([])
+  const [categorias, setCategorias] = useState<Categoria[]>([])
+  const [erro, setErro] = useState('')
+  const [carregando, setCarregando] = useState(true)
+
+  useEffect(() => {
+    Promise.all([
+      consultarSaldo(),
+      listarTransacoes(),
+      listarCategorias()
+    ])
+      .then(([saldo, transacoes, categorias]) => {
+        setSaldo(Number(saldo))
+        setTransacoes(transacoes)
+        setCategorias(categorias)
+      })
+      .catch(e => {
+        setErro(
+          e instanceof Error
+            ? e.message
+            : 'Erro ao carregar os dados financeiros.'
+        )
+      })
+      .finally(() => setCarregando(false))
+  }, [])
+
+  const agora = new Date()
+
+  const monthlyData = Array.from({ length: 6 }, (_, i) => {
+    const mes = new Date(
+      agora.getFullYear(),
+      agora.getMonth() - 5 + i,
+      1
+    )
+
+    const prefixo = `${mes.getFullYear()}-${String(
+      mes.getMonth() + 1
+    ).padStart(2, '0')}`
+
+    const registros = transacoes.filter(t =>
+      t.data.startsWith(prefixo)
+    )
+
+    return {
+      month: mes.toLocaleString('pt-BR', {
+        month: 'short'
+      }),
+
+      receitas: registros
+        .filter(t => t.tipo === 'Entrada')
+        .reduce((total, t) => total + Number(t.valor), 0),
+
+      despesas: registros
+        .filter(t => t.tipo === 'Saída')
+        .reduce((total, t) => total + Number(t.valor), 0)
+    }
+  })
+
+  const receitas = monthlyData[5].receitas
+  const despesas = monthlyData[5].despesas
+
+  const economia =
+    receitas > 0
+      ? ((receitas - despesas) / receitas) * 100
+      : 0
+
+  const mesAtual = `${agora.getFullYear()}-${String(
+    agora.getMonth() + 1
+  ).padStart(2, '0')}`
+
+  const expensesData = categorias
+    .map(c => ({
+      name: c.nome,
+      value: transacoes
+        .filter(
+          t =>
+            t.tipo === 'Saída' &&
+            t.idCategoria === c.id &&
+            t.data.startsWith(mesAtual)
+        )
+        .reduce((total, t) => total + Number(t.valor), 0)
+    }))
+    .filter(c => c.value > 0)
+
   const totalExpenses = expensesData.reduce(
     (total, item) => total + item.value,
     0
   )
 
+  if (carregando) {
+    return (
+      <div className="dashboard-page">
+        <p>Carregando dados financeiros...</p>
+      </div>
+    )
+  }
+
+  if (erro) {
+    return (
+      <div className="dashboard-page">
+        <p style={{ color: '#F87171' }}>{erro}</p>
+
+        <button onClick={() => window.location.reload()}>
+          Tentar novamente
+        </button>
+      </div>
+    )
+  }
+
   return (
     <div className="dashboard-page">
 
       {/* Cabeçalho */}
+
       <header className="dashboard-header">
         <div>
           <div className="dashboard-eyebrow">
@@ -123,16 +223,18 @@ function Dashboard() {
       </header>
 
       {/* Indicadores financeiros */}
+
       <section className="dashboard-section">
         <div className="section-heading">
           <h2>Resumo financeiro</h2>
-          <span>Dados demonstrativos</span>
+          <span>Dados financeiros</span>
         </div>
 
         <div className="stats-grid">
+
           <StatCard
             title="Saldo total"
-            value="R$ 8.450,00"
+            value={currency(saldo)}
             description="Saldo disponível"
             icon={<Wallet size={22} />}
             color="#34D399"
@@ -141,7 +243,7 @@ function Dashboard() {
 
           <StatCard
             title="Receitas"
-            value="R$ 5.200,00"
+            value={currency(receitas)}
             description="Entradas deste mês"
             icon={<TrendingUp size={22} />}
             color="#60A5FA"
@@ -150,7 +252,7 @@ function Dashboard() {
 
           <StatCard
             title="Despesas"
-            value="R$ 2.150,00"
+            value={currency(despesas)}
             description="Saídas deste mês"
             icon={<TrendingDown size={22} />}
             color="#FB7185"
@@ -159,19 +261,26 @@ function Dashboard() {
 
           <StatCard
             title="Economia"
-            value="58,6%"
+            value={
+              receitas > 0
+                ? economia.toFixed(1).replace('.', ',') + '%'
+                : '—'
+            }
             description="Percentual das receitas"
             icon={<PiggyBank size={22} />}
             color="#C084FC"
             background="rgba(168, 85, 247, 0.12)"
           />
+
         </div>
       </section>
 
       {/* Gráficos */}
+
       <section className="charts-grid">
 
         <article className="chart-panel">
+
           <div className="chart-heading">
             <div>
               <div className="chart-title">
@@ -183,17 +292,25 @@ function Dashboard() {
             </div>
 
             <span className="chart-period">
-              Janeiro — Junho
+              Últimos 6 meses
             </span>
           </div>
 
           <div className="bar-chart">
+
             <ResponsiveContainer width="100%" height="100%">
+
               <BarChart
                 data={monthlyData}
-                margin={{ top: 10, right: 10, left: 0, bottom: 0 }}
+                margin={{
+                  top: 10,
+                  right: 10,
+                  left: 0,
+                  bottom: 0
+                }}
                 barGap={6}
               >
+
                 <CartesianGrid
                   strokeDasharray="3 3"
                   stroke="#263449"
@@ -204,18 +321,30 @@ function Dashboard() {
                   dataKey="month"
                   axisLine={false}
                   tickLine={false}
-                  tick={{ fill: '#94A3B8', fontSize: 12 }}
+                  tick={{
+                    fill: '#94A3B8',
+                    fontSize: 12
+                  }}
                 />
 
                 <YAxis
                   axisLine={false}
                   tickLine={false}
-                  tick={{ fill: '#94A3B8', fontSize: 12 }}
-                  tickFormatter={(value) => `${value / 1000}k`}
+                  tick={{
+                    fill: '#94A3B8',
+                    fontSize: 12
+                  }}
+                  tickFormatter={value =>
+                    value >= 1000
+                      ? `${value / 1000}k`
+                      : `${value}`
+                  }
                 />
 
                 <Tooltip
-                  formatter={(value) => currency(Number(value))}
+                  formatter={value =>
+                    currency(Number(value))
+                  }
                   contentStyle={{
                     backgroundColor: '#111C2D',
                     border: '1px solid #334155',
@@ -239,8 +368,11 @@ function Dashboard() {
                   radius={[5, 5, 0, 0]}
                   maxBarSize={30}
                 />
+
               </BarChart>
+
             </ResponsiveContainer>
+
           </div>
 
           <div className="chart-legend">
@@ -254,9 +386,13 @@ function Dashboard() {
               Despesas
             </span>
           </div>
+
         </article>
 
+        {/* Despesas por categoria */}
+
         <article className="chart-panel">
+
           <div className="chart-heading">
             <div>
               <div className="chart-title">
@@ -264,13 +400,16 @@ function Dashboard() {
                 <h2>Despesas por categoria</h2>
               </div>
 
-              <p>Distribuição dos seus gastos</p>
+              <p>Distribuição dos gastos deste mês</p>
             </div>
           </div>
 
           <div className="donut-chart">
+
             <ResponsiveContainer width="100%" height="100%">
+
               <PieChart>
+
                 <Pie
                   data={expensesData}
                   dataKey="value"
@@ -282,16 +421,20 @@ function Dashboard() {
                   paddingAngle={4}
                   stroke="none"
                 >
+
                   {expensesData.map((entry, index) => (
                     <Cell
                       key={entry.name}
-                      fill={COLORS[index]}
+                      fill={COLORS[index % COLORS.length]}
                     />
                   ))}
+
                 </Pie>
 
                 <Tooltip
-                  formatter={(value) => currency(Number(value))}
+                  formatter={value =>
+                    currency(Number(value))
+                  }
                   contentStyle={{
                     backgroundColor: '#111C2D',
                     border: '1px solid #334155',
@@ -299,53 +442,81 @@ function Dashboard() {
                     color: '#F8FAFC'
                   }}
                 />
+
               </PieChart>
+
             </ResponsiveContainer>
 
             <div className="donut-center">
               <span>Total gasto</span>
               <strong>{currency(totalExpenses)}</strong>
             </div>
+
           </div>
 
           <div className="category-list">
+
+            {expensesData.length === 0 && (
+              <p style={{ color: '#94A3B8' }}>
+                Nenhuma despesa registrada neste mês.
+              </p>
+            )}
+
             {expensesData.map((expense, index) => {
+
               const percentage =
                 totalExpenses > 0
                   ? (expense.value / totalExpenses) * 100
                   : 0
 
               return (
-                <div className="category-row" key={expense.name}>
+                <div
+                  className="category-row"
+                  key={expense.name}
+                >
+
                   <div className="category-info">
+
                     <span>
                       <i
-                        style={{ backgroundColor: COLORS[index] }}
+                        style={{
+                          backgroundColor:
+                            COLORS[index % COLORS.length]
+                        }}
                       />
+
                       {expense.name}
                     </span>
 
                     <strong>
                       {percentage.toFixed(1).replace('.', ',')}%
                     </strong>
+
                   </div>
 
                   <div className="category-track">
+
                     <div
                       className="category-progress"
                       style={{
                         width: `${percentage}%`,
-                        backgroundColor: COLORS[index]
+                        backgroundColor:
+                          COLORS[index % COLORS.length]
                       }}
                     />
+
                   </div>
+
                 </div>
               )
             })}
+
           </div>
+
         </article>
 
       </section>
+
     </div>
   )
 }
