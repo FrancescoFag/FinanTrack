@@ -1,0 +1,22 @@
+
+# Dependências do Node.js
+node_modules/
+frontend/node_modules/
+
+# Arquivos compilados do Java
+backend/target/
+
+# Arquivos de ambiente e senhas
+.env
+.env.*
+!.env.example
+
+# Configurações locais
+.vscode/
+
+# Arquivos do sistema
+.DS_Store
+Thumbs.db
+
+# Pasta temporária
+temp-backend/
